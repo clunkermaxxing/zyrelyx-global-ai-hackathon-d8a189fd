@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Relay — resumable task lab</title>
+    <meta
+      name="description"
+      content="A judge-facing task lab: run a fixed brief, interrupt it, reload, resume, and verify that completed work was not repeated."
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="topbar">
+      <div class="wrap topbar-inner">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 7h9a3 3 0 0 1 0 6H7a3 3 0 0 0 0 6h13" />
+              <circle cx="4" cy="7" r="1.6" fill="currentColor" stroke="none" />
+              <circle cx="20" cy="19" r="1.6" fill="currentColor" stroke="none" />
+            </svg>
+          </span>
+          <span class="brand-name">Relay</span>
+          <span class="brand-sub">resumable task lab</span>
+        </div>
+        <div class="topbar-meta">
+          <span class="chip chip-quiet" id="app-status">prototype</span>
+          <span class="chip chip-quiet" id="credential-status">0 credentials</span>
+          <span class="mono topbar-clock" id="server-clock">—</span>
+        </div>
+      </div>
+    </header>
+
+    <main id="main" class="wrap">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <p class="kicker"><span class="kicker-rule" aria-hidden="true"></span> Observer build · hackathon prototype</p>
+          <h1 id="hero-title">Interrupt the run.<br />Verify the work.</h1>
+          <p class="lede">
+            One fixed brief. Real tool calls. Server-persisted state. Pause, reload, resume, and inspect a ledger that shows
+            completed work was not repeated.
+          </p>
+        </div>
+        <div class="hero-note" aria-label="What is and is not claimed">
+          <p class="mono label">Claim boundary</p>
+          <p>
+            The app shows <strong>adapter evidence</strong> when a route is provisioned, a <strong>local drill</strong> when it
+            is not, and <strong>no invented plan</strong> either way.
+          </p>
+          <p class="small">
+            No runtime model. No credentials. No bundled replay in this prototype. Recorded build evidence is marked
+            <span class="mono">not yet captured</span>.
+          </p>
+        </div>
+      </section>
+
+      <section class="mode-grid" aria-label="Evidence modes">
+        <article class="mode-card mode-live">
+          <p class="mono mode-name">LIVE</p>
+          <p>Fetched now from a same-origin adapter. Shows request, fetch time and source.</p>
+        </article>
+        <article class="mode-card mode-cached">
+          <p class="mono mode-name">CACHED</p>
+          <p>Reused within a 10-minute TTL. Keeps the original fetch time and is never called live.</p>
+        </article>
+        <article class="mode-card mode-replay">
+          <p class="mono mode-name">REPLAY</p>
+          <p>No sanitized capture is bundled yet. The app does not substitute a fixture after a live failure.</p>
+        </article>
+        <article class="mode-card mode-drill">
+          <p class="mono mode-name">DRILL</p>
+          <p>Local-only mechanism test. Proves pause, reload, resume and ledger behavior without external claims.</p>
+        </article>
+      </section>
+
+      <div class="workspace">
+        <section class="panel brief-panel" aria-labelledby="brief-title">
+          <div class="panel-head">
+            <p class="mono label">The brief</p>
+            <span class="chip chip-quiet">fixed for fairness</span>
+          </div>
+          <h2 id="brief-title">2-hour student open-source field session</h2>
+          <p class="panel-lede">
+            Plan the next two hours for 12 students in Roorkee, starting now. Current weather chooses outdoors or indoors;
+            public repository metadata supplies the case study.
+          </p>
+
+          <dl class="spec">
+            <div><dt>Location</dt><dd>Roorkee, India<br /><span class="mono small">29.85, 77.89</span></dd></div>
+            <div><dt>People</dt><dd>12 students</dd></div>
+            <div><dt>Duration</dt><dd>120 minutes</dd></div>
+            <div><dt>Repository</dt><dd><a href="https://github.com/nodejs/node" target="_blank" rel="noopener noreferrer">nodejs/node</a></dd></div>
+          </dl>
+
+          <div class="rule-card">
+            <p class="mono label">Decision rule</p>
+            <p>Outdoors only when current precipitation is <strong>0 mm</strong> and current temperature is <strong>at most 35 °C</strong>. Otherwise indoors.</p>
+            <p class="small">Current conditions only. This snapshot cannot predict the next two hours.</p>
+          </div>
+
+          <div class="call-plan">
+            <p class="mono label">Adapter calls per live run</p>
+            <ul class="plain-list">
+              <li><span class="method">GET</span><span class="mono path">/__observer/api/weather</span><span class="call-count">1</span></li>
+              <li><span class="method">GET</span><span class="mono path">/__observer/api/github</span><span class="call-count">1</span></li>
+            </ul>
+            <p class="small">Budget: 30 calls per adapter per event per hour, counted before dispatch. Cache hits do not spend a call.</p>
+          </div>
+
+          <details class="recent-wrap" id="recent-wrap" hidden>
+            <summary>Recent runs on this deployment</summary>
+            <div id="recent-runs" class="recent-runs"></div>
+          </details>
+        </section>
+
+        <section class="panel run-panel" aria-labelledby="run-title">
+          <div class="panel-head">
+            <div>
+              <p class="mono label">Run control</p>
+              <h2 id="run-title">Task ledger</h2>
+            </div>
+            <span class="status-chip status-idle" id="status-chip">
+              <span class="status-icon" aria-hidden="true"></span>
+              <span id="status-text">Ready</span>
+            </span>
+          </div>
+
+          <div class="controls" id="controls" role="group" aria-label="Run controls">
+            <button class="btn btn-signal" id="btn-live" type="button">Run live brief</button>
+            <button class="btn btn-outline" id="btn-drill" type="button">Run mechanism drill</button>
+            <button class="btn btn-outline" id="btn-pause" type="button" hidden>Pause at boundary</button>
+            <button class="btn btn-primary" id="btn-resume" type="button" hidden>Resume</button>
+            <button class="btn btn-outline" id="btn-retry" type="button" hidden>Retry (new call)</button>
+            <button class="btn btn-outline" id="btn-skip" type="button" hidden>Continue without source</button>
+            <button class="btn btn-primary" id="btn-reconcile-retry" type="button" hidden>Retry interrupted request</button>
+            <button class="btn btn-outline" id="btn-reconcile-skip" type="button" hidden>Skip interrupted source</button>
+            <button class="btn btn-outline" id="btn-reconcile-abandon" type="button" hidden>Abandon run</button>
+            <button class="btn btn-quiet" id="btn-new" type="button" hidden>New run</button>
+          </div>
+
+          <p class="run-summary" id="run-summary" aria-live="polite">
+            No run yet. Starting a live brief checks adapter availability only when it reaches that task.
+          </p>
+          <p class="small offline-hint">
+            No credentials are required. If an adapter route is missing, Relay blocks, shows setup steps, and offers the
+            local drill. It never fills the gap with recorded or invented data.
+          </p>
+
+          <div class="notice notice-warn" id="paused-note" hidden>
+            <strong>Paused at a task boundary.</strong>
+            <span>Completed tasks and adapter evidence are on disk. Reload this page to verify restoration.</span>
+          </div>
+
+          <div class="notice notice-bad" id="blocked-panel" hidden>
+            <div class="notice-head">
+              <strong id="blocked-title">Blocked</strong>
+              <span class="mono" id="blocked-code"></span>
+            </div>
+            <p id="blocked-message"></p>
+            <p class="mono small" id="blocked-route"></p>
+            <p class="small" id="blocked-hint"></p>
+            <div class="offline-home" id="offline-home" hidden>
+              <p class="mono label">Offline home · actionable setup</p>
+              <p>
+                This deployment did not answer the adapter route. Nothing was invented and no fallback data was shown.
+                No credential field exists because no credential is needed.
+              </p>
+              <ol>
+                <li>Confirm the platform mounts <span class="mono">/__observer/api/weather</span> and <span class="mono">/__observer/api/github</span> on this origin.</li>
+                <li>Or run the <strong>mechanism drill</strong> to test persistence with local tasks only.</li>
+                <li>Offline: run <span class="mono">npm test</span> and inspect the documented adapter contract.</li>
+              </ol>
+            </div>
+          </div>
+
+          <div class="notice notice-info" id="reconcile-note" hidden>
+            <strong>Outcome unknown.</strong>
+            <span>
+              The page or process left while an adapter request was in flight. Relay does not auto-retry. Choose retry
+              (spends one new call), skip the source (artifact becomes INCOMPLETE), or abandon.
+            </span>
+          </div>
+
+          <div class="ledger-strip" aria-label="Adapter call ledger">
+            <div><span class="mono label">Weather</span><strong id="ledger-weather">0 calls</strong><span class="small" id="budget-weather">0 / 30 this hour</span></div>
+            <div><span class="mono label">GitHub</span><strong id="ledger-github">0 calls</strong><span class="small" id="budget-github">0 / 30 this hour</span></div>
+            <div><span class="mono label">Run total</span><strong id="ledger-total">0 calls</strong><span class="small">counted before dispatch</span></div>
+          </div>
+
+          <div class="task-head">
+            <p class="mono label">Five tasks</p>
+            <p class="mono small" id="run-id">no run id</p>
+          </div>
+          <ol class="task-list" id="task-list">
+            <li class="task-empty">Start a run to create the task ledger.</li>
+          </ol>
+
+          <details class="events-wrap" id="events-wrap" hidden>
+            <summary>Event log <span class="mono small" id="event-count"></span></summary>
+            <ol class="event-list" id="event-list"></ol>
+          </details>
+        </section>
+      </div>
+
+      <section class="panel artifact-panel" id="artifact-section" aria-labelledby="artifact-title" hidden>
+        <div id="artifact-body"></div>
+      </section>
+
+      <section class="panel setup-panel" id="setup" aria-labelledby="setup-title">
+        <div class="panel-head">
+          <div>
+            <p class="mono label">Setup and honest limits</p>
+            <h2 id="setup-title">What works offline, and what needs a live check</h2>
+          </div>
+          <span class="chip chip-quiet" id="config-chip">checking config…</span>
+        </div>
+        <div class="setup-grid">
+          <div>
+            <h3>No credentials</h3>
+            <p>
+              This app embeds <strong>zero</strong> secrets and never asks for a token. Weather comes from the provisioned
+              Open-Meteo adapter; repository metadata from the provisioned GitHub adapter. Never put an API key in a
+              browser app.
+            </p>
+            <h3>If a route is missing</h3>
+            <ol class="setup-list">
+              <li>Provision <span class="mono">/__observer/api/weather?latitude=29.85&amp;longitude=77.89</span> and <span class="mono">/__observer/api/github?owner=nodejs&amp;repo=node</span> at this origin.</li>
+              <li>Keep the hosted app free of outbound calls; only call the same-origin adapters.</li>
+              <li>Re-run the live brief. If the route still fails, the app stays blocked and offers the local drill.</li>
+            </ol>
+          </div>
+          <div>
+            <h3>Quota discipline</h3>
+            <ul class="plain-list">
+              <li>30 calls per adapter per event per hour.</li>
+              <li>One weather and one GitHub call per live run.</li>
+              <li>10-minute evidence cache keyed by parameters.</li>
+              <li>No page-load probes; no automatic retries.</li>
+              <li>Interrupted requests require explicit reconciliation.</li>
+            </ul>
+            <h3>Attribution</h3>
+            <p class="small">
+              <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Weather data by Open-Meteo.com</a>
+              (CC BY 4.0, noncommercial). Repository metadata via the
+              <a href="https://docs.github.com/en/rest/repos/repos#get-a-repository" target="_blank" rel="noopener noreferrer">GitHub REST API</a>.
+              No external fonts, scripts or CDNs.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel provenance-panel" aria-labelledby="provenance-title">
+        <div class="panel-head">
+          <div>
+            <p class="mono label">Build provenance</p>
+            <h2 id="provenance-title">Recorded evidence: not yet captured</h2>
+          </div>
+          <span class="chip chip-warn">honest gap</span>
+        </div>
+        <p>
+          Relay is a working prototype, not a claim of a benchmark or a finished deployment. The runtime performs no model
+          calls. The build was authored by Observer agents, but a sanitized trace has not been attached yet.
+        </p>
+        <ul class="plain-list provenance-list">
+          <li><span class="dot dot-gap" aria-hidden="true"></span>Task list, agent roles and timestamps: <span class="mono">not yet captured</span></li>
+          <li><span class="dot dot-gap" aria-hidden="true"></span>Tool calls and test output: <span class="mono">not yet captured</span></li>
+          <li><span class="dot dot-gap" aria-hidden="true"></span>Commit hashes and 2–4 minute walkthrough: <span class="mono">not yet captured</span></li>
+          <li><span class="dot dot-ok" aria-hidden="true"></span>No model calls, metrics or demo results are invented in-app.</li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="wrap footer-inner">
+        <p>Relay prototype · judge-facing resumable task lab · built for the Zyrelyx Global AI Hackathon</p>
+        <p class="mono small">state in DATA_DIR · no secrets · no outbound calls from the hosted app</p>
+      </div>
+    </footer>
+
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>
