@@ -95,11 +95,12 @@ function serveStatic(req, res, pathname) {
   return true;
 }
 
-function configPayload() {
+function configPayload(budget) {
   return {
     app: APP_NAME,
     status: 'prototype',
     brief: FIXED_BRIEF,
+    budget,
     adapters: {
       weather: {
         path: weatherPath(FIXED_BRIEF),
@@ -144,7 +145,7 @@ export function createRelayServer(options = {}) {
       const method = req.method || 'GET';
 
       if (pathname === '/api/config' && method === 'GET') {
-        sendJson(res, 200, configPayload());
+        sendJson(res, 200, configPayload(service.currentBudget()));
         return;
       }
 
@@ -288,10 +289,10 @@ export function createRelayServer(options = {}) {
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  const { server } = createRelayServer();
+  const { server, store } = createRelayServer();
   server.listen(PORT, HOST, () => {
     console.log(`[relay] listening on http://${HOST}:${PORT}`);
-    console.log(`[relay] state directory: ${process.env.DATA_DIR || 'temporary DATA_DIR fallback'}`);
+    console.log(`[relay] state directory: ${store.dataDir}`);
   });
   for (const signal of ['SIGINT', 'SIGTERM']) {
     process.on(signal, () => {

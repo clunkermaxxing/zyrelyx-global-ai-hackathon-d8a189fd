@@ -1020,6 +1020,7 @@ h1 {
   font-variant-numeric: tabular-nums;
   color: var(--ink-soft);
   line-height: 1.4;
+  white-space: nowrap;
 }
 
 .sched-time span {
@@ -1393,7 +1394,7 @@ h1 {
   }
 
   .schedule li {
-    grid-template-columns: 74px minmax(0, 1fr);
+    grid-template-columns: 84px minmax(0, 1fr);
     gap: 9px;
   }
 
@@ -1404,6 +1405,22 @@ h1 {
 
   .footer-inner {
     display: grid;
+  }
+}
+
+@media (max-width: 320px) {
+  #app-status {
+    display: none;
+  }
+
+  .chip {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .status-chip {
+    max-width: 100%;
+    white-space: normal;
   }
 }
 

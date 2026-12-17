@@ -94,6 +94,7 @@ test('composed live plan decides outdoors and verifies all checks', () => {
   assert.equal(run.plan.venue, 'outdoors');
   assert.equal(run.plan.incomplete, false);
   assert.equal(run.plan.externalNumbers.length, 4);
+  assert.ok(run.plan.caveats.some((caveat) => /anchored to the run creation time/.test(caveat)));
 
   const result = verifyLivePlan(run, AT);
   assert.equal(result.passed, true);
@@ -164,4 +165,35 @@ test('drill has no adapter tasks and its artifact declares no external data', ()
   const run = makeRun('drill', { id: 'run_abcdef123456', at: AT });
   assert.equal(run.tasks.some((task) => task.kind === 'adapter'), false);
   assert.equal(run.ledger.weather + run.ledger.github, 0);
+});
+
+test('resume checkpoints prove completed tasks were not re-executed', () => {
+  const run = liveRunWithEvidence();
+  const briefTask = run.tasks.find((task) => task.id === 'brief.validate');
+  briefTask.status = 'done';
+  briefTask.attempts = 1;
+  briefTask.endedAt = '2026-12-14T06:30:30.000Z';
+  run.resumeMarkers = [
+    {
+      at: '2026-12-14T06:30:40.000Z',
+      completed: [{ id: briefTask.id, endedAt: briefTask.endedAt, attempts: 1 }]
+    }
+  ];
+
+  const first = verifyLivePlan(run, AT);
+  assert.equal(first.passed, true);
+  assert.equal(run.verification.checks.find((check) => check.id === 'resume').pass, true);
+
+  briefTask.endedAt = '2026-12-14T06:31:30.000Z';
+  const second = verifyLivePlan(run, AT);
+  assert.equal(second.passed, false);
+  assert.equal(run.artifactStatus, 'INCOMPLETE');
+  assert.equal(run.verification.checks.find((check) => check.id === 'resume').pass, false);
+});
+
+test('a resume with no completed tasks does not add a false green check', () => {
+  const run = liveRunWithEvidence();
+  run.resumeMarkers = [{ at: '2026-12-14T06:30:40.000Z', completed: [] }];
+  verifyLivePlan(run, AT);
+  assert.equal(run.verification.checks.some((check) => check.id === 'resume'), false);
 });

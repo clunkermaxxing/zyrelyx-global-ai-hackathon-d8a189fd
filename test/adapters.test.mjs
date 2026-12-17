@@ -92,6 +92,22 @@ test('GitHub missing name fails while missing counts are warned, not invented', 
   assert.equal(missingCounts.warnings.length, 2);
 });
 
+test('the documented platform GitHub fields stars and issues are accepted', () => {
+  const result = normalizeGithub({
+    name: 'node',
+    description: 'Node.js JavaScript runtime',
+    stars: 112000,
+    language: 'JavaScript',
+    issues: 2100
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.values.stars, 112000);
+  assert.equal(result.values.issues, 2100);
+  assert.equal(result.values.language, 'JavaScript');
+  assert.equal(result.values.description, 'Node.js JavaScript runtime');
+  assert.equal(result.warnings.length, 0);
+});
+
 test('HTML and malformed adapter bodies fail visibly', () => {
   const html = parseAdapterBody('<!doctype html><title>App</title>', 'text/html');
   assert.equal(html.ok, false);

@@ -150,7 +150,7 @@
 
           <div class="notice notice-warn" id="paused-note" hidden>
             <strong>Paused at a task boundary.</strong>
-            <span>Completed tasks and adapter evidence are on disk. Reload this page to verify restoration.</span>
+            <span>Completed tasks and adapter evidence are persisted. Reload at any time; this state should restore without repeating work.</span>
           </div>
 
           <div class="notice notice-bad" id="blocked-panel" hidden>
@@ -184,8 +184,8 @@
           </div>
 
           <div class="ledger-strip" aria-label="Adapter call ledger">
-            <div><span class="mono label">Weather</span><strong id="ledger-weather">0 calls</strong><span class="small" id="budget-weather">0 / 30 this hour</span></div>
-            <div><span class="mono label">GitHub</span><strong id="ledger-github">0 calls</strong><span class="small" id="budget-github">0 / 30 this hour</span></div>
+            <div><span class="mono label">Weather</span><strong id="ledger-weather">0 calls</strong><span class="small" id="budget-weather">loading…</span></div>
+            <div><span class="mono label">GitHub</span><strong id="ledger-github">0 calls</strong><span class="small" id="budget-github">loading…</span></div>
             <div><span class="mono label">Run total</span><strong id="ledger-total">0 calls</strong><span class="small">counted before dispatch</span></div>
           </div>
 

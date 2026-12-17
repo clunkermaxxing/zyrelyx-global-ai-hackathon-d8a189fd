@@ -47,6 +47,7 @@ const TASK_GLYPHS = {
 const app = {
   run: null,
   config: null,
+  configError: false,
   snapshot: null,
   recent: [],
   busy: false,
@@ -109,7 +110,11 @@ function announce(message) {
 
 function applySnapshot(data) {
   if (!data || !data.run) return;
-  if (!app.run || data.run.revision >= app.run.revision) {
+  if (
+    !app.run ||
+    data.run.id !== app.run.id ||
+    data.run.revision >= app.run.revision
+  ) {
     app.run = data.run;
     app.snapshot = data;
     app.error = null;
@@ -195,23 +200,29 @@ function bindControls() {
 async function boot() {
   try {
     app.config = await api('GET', '/api/config');
+    app.configError = false;
     renderConfig();
   } catch (error) {
+    app.configError = true;
     showError(error);
   }
 
   const id = new URLSearchParams(location.search).get('run');
-  try {
-    const recent = await api('GET', '/api/runs');
-    app.recent = recent.runs || [];
-  } catch {
-    app.recent = [];
-  }
+  await refreshRecent();
 
   if (id) {
     await loadRun(id, true);
   } else {
     render();
+  }
+}
+
+async function refreshRecent() {
+  try {
+    const recent = await api('GET', '/api/runs');
+    app.recent = recent.runs || [];
+  } catch {
+    app.recent = [];
   }
 }
 
@@ -423,26 +434,37 @@ async function reconcileRun(decision) {
   }
 }
 
-function newRun() {
+async function newRun() {
   app.run = null;
   app.snapshot = null;
   app.error = null;
   app.loop += 1;
   history.replaceState(null, '', location.pathname);
   render();
+  await refreshRecent();
+  render();
 }
 
 function renderConfig() {
   const chip = $('#config-chip');
+  if (!chip) return;
   if (!app.config) {
-    chip.textContent = 'config unavailable';
+    chip.textContent = app.configError
+      ? 'config unavailable — reload to retry'
+      : 'checking config…';
+    const status = $('#credential-status');
+    if (status) status.textContent = app.configError ? 'config unavailable' : 'checking credentials';
     return;
   }
   chip.textContent = `configured · 0 secrets · ${app.config.replayBundled ? 'replay present' : 'no replay bundled'}`;
-  $('#credential-status').textContent = app.config.credentialsRequired ? 'credentials required' : '0 credentials';
+  const status = $('#credential-status');
+  if (status) {
+    status.textContent = app.config.credentialsRequired ? 'credentials required' : '0 credentials';
+  }
 }
 
 function render() {
+  renderConfig();
   renderStatus();
   renderControls();
   renderSummary();
@@ -451,6 +473,7 @@ function render() {
   renderEvents();
   renderBlocked();
   renderReconcile();
+  renderPausedNote();
   renderArtifact();
   renderRecent();
   updateClock();
@@ -475,7 +498,7 @@ function renderControls() {
   };
 
   show('#btn-live', !hasRun, app.busy);
-  show('#btn-drill', !hasRun, app.busy);
+  show('#btn-drill', !hasRun || status === 'blocked', app.busy);
   show('#btn-pause', hasRun && ['running', 'idle', 'awaiting'].includes(status), app.busy || app.run?.pauseRequested);
   show('#btn-resume', hasRun && status === 'paused', app.busy);
   show('#btn-retry', hasRun && status === 'blocked', app.busy);
@@ -545,14 +568,18 @@ function renderSummary() {
 
 function renderLedger() {
   const run = app.run;
-  const budget = app.snapshot?.budget;
+  const budget = app.snapshot?.budget || app.config?.budget;
   const weather = run?.ledger?.weather || 0;
   const github = run?.ledger?.github || 0;
+  const formatBudget = (entry) =>
+    entry && Number.isFinite(entry.usedLastHour) && Number.isFinite(entry.limit)
+      ? `${entry.usedLastHour} / ${entry.limit} this hour`
+      : 'not loaded';
   $('#ledger-weather').textContent = `${weather} call${weather === 1 ? '' : 's'}`;
   $('#ledger-github').textContent = `${github} call${github === 1 ? '' : 's'}`;
   $('#ledger-total').textContent = `${weather + github} call${weather + github === 1 ? '' : 's'}`;
-  $('#budget-weather').textContent = `${budget?.weather?.usedLastHour ?? 0} / ${budget?.weather?.limit ?? 30} this hour`;
-  $('#budget-github').textContent = `${budget?.github?.usedLastHour ?? 0} / ${budget?.github?.limit ?? 30} this hour`;
+  $('#budget-weather').textContent = formatBudget(budget?.weather);
+  $('#budget-github').textContent = formatBudget(budget?.github);
 }
 
 const TASK_ICONS = {
@@ -628,6 +655,12 @@ function renderBlocked() {
   $('#blocked-route').textContent = blocked.route ? `GET ${blocked.route}` : '';
   $('#blocked-hint').textContent = blocked.hint || '';
   $('#offline-home').hidden = !isAdapterFailure(run);
+}
+
+function renderPausedNote() {
+  const note = $('#paused-note');
+  if (!note) return;
+  note.hidden = app.run?.status !== 'paused';
 }
 
 function renderReconcile() {
@@ -761,15 +794,25 @@ function renderLiveArtifact() {
     append(body, el('p', '', 'The run is complete but no plan was produced.'));
     return;
   }
+  const evidenceModes = [plan.weather?.mode, plan.repo?.mode].filter(Boolean);
+  const allLive = evidenceModes.length > 0 && evidenceModes.every((mode) => mode === 'LIVE');
+  const allCached = evidenceModes.length > 0 && evidenceModes.every((mode) => mode === 'CACHED');
+  const modeLabel = allLive
+    ? 'LIVE evidence'
+    : allCached
+      ? 'CACHED evidence'
+      : evidenceModes.length > 0
+        ? 'Mixed evidence'
+        : 'No adapter evidence';
   append(
     body,
     artifactHead(
       'Session plan',
       [
         badge(run.artifactStatus === 'VERIFIED' ? 'Verified artifact' : 'Incomplete artifact', run.artifactStatus === 'VERIFIED' ? 'badge-verified' : 'badge-incomplete'),
-        badge('Adapter run', 'badge-live')
+        badge(modeLabel, allLive ? 'badge-live' : '')
       ],
-      `Run ${run.id} · all external numbers below carry a source and fetch time`
+      `Run ${run.id} · external values, when present, carry a source and fetch time`
     )
   );
 

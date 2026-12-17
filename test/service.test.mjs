@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Store } from '../lib/store.mjs';
 import { RelayService, ServiceError } from '../lib/service.mjs';
 import { cleanup, fakeGithubPayload, fakeWeatherPayload, makeTempTree } from './helpers.mjs';
-import { exportMarkdown } from '../lib/engine.mjs';
+import { exportMarkdown, verifyLivePlan } from '../lib/engine.mjs';
 
 function setup(t, start = Date.parse('2026-12-14T06:30:00.000Z')) {
   const tree = makeTempTree();
@@ -77,6 +77,16 @@ test('concurrent ticks produce one dispatch and one counted call', async (t) => 
   const run = left.action ? left.run : right.run;
   assert.equal(run.status, 'awaiting');
   assert.equal(run.ledger.weather, 1);
+});
+
+test('currentBudget reads stored usage without dispatching an adapter', (t) => {
+  const { service, store, now } = setup(t);
+  store.recordCall('weather', now());
+  const budget = service.currentBudget();
+  assert.equal(budget.weather.usedLastHour, 1);
+  assert.equal(budget.weather.limit, 30);
+  assert.equal(budget.github.usedLastHour, 0);
+  assert.equal(service.currentBudget().github.limit, 30);
 });
 
 test('pause persists across a process restart and resume does not repeat work', async (t) => {
@@ -243,6 +253,39 @@ test('mechanism drill completes with zero adapter calls and no evidence', async 
   assert.equal(snapshot.run.artifact.schedule.length, 5);
 });
 
+test('drill pause, restart and resume keeps zero calls and records a checkpoint', async (t) => {
+  const { service, restart, advance } = setup(t);
+  let snapshot = service.createRun('drill');
+  snapshot = await service.tick(snapshot.run.id);
+  snapshot = await service.tick(snapshot.run.id);
+  assert.equal(snapshot.run.tasks[0].status, 'done');
+  assert.equal(snapshot.run.tasks[1].status, 'done');
+
+  snapshot = await service.pause(snapshot.run.id);
+  assert.equal(snapshot.run.status, 'paused');
+
+  advance(2000);
+  const second = restart();
+  snapshot = await second.service.resume(snapshot.run.id);
+  assert.equal(snapshot.run.resumeMarkers.length, 1);
+  assert.deepEqual(
+    snapshot.run.resumeMarkers[0].completed.map((task) => task.id),
+    ['brief.validate', 'rule.check']
+  );
+
+  for (let step = 0; step < 8 && snapshot.run.status !== 'complete'; step += 1) {
+    snapshot = await second.service.tick(snapshot.run.id);
+  }
+  assert.equal(snapshot.run.status, 'complete');
+  assert.equal(snapshot.run.artifactStatus, 'DRILL');
+  assert.equal(snapshot.run.ledger.weather + snapshot.run.ledger.github, 0);
+  const resumeCheck = snapshot.run.verification.checks.find((check) => check.id === 'resume');
+  assert.ok(resumeCheck);
+  assert.equal(resumeCheck.pass, true);
+  assert.match(exportMarkdown(snapshot.run), /Drill verification/);
+  assert.match(exportMarkdown(snapshot.run), /Completed tasks survived every resume/);
+});
+
 test('two runs are isolated and the second cannot see the first evidence', async (t) => {
   const { service } = setup(t);
   const first = await completeLive(service);
@@ -251,4 +294,50 @@ test('two runs are isolated and the second cannot see the first evidence', async
   assert.equal(second.run.status, 'idle');
   assert.equal(second.run.evidence.weather, null);
   assert.equal(second.run.ledger.weather, 0);
+});
+
+test('pause, restart and resume record a checkpoint that verification reuses', async (t) => {
+  const { service, restart, advance } = setup(t);
+  let snapshot = service.createRun('live');
+  snapshot = await service.tick(snapshot.run.id);
+  assert.equal(snapshot.run.tasks[0].status, 'done');
+
+  snapshot = await service.pause(snapshot.run.id);
+  assert.equal(snapshot.run.status, 'paused');
+
+  advance(3000);
+  const second = restart();
+  const reloaded = second.service.getRun(snapshot.run.id);
+  assert.equal(reloaded.run.status, 'paused');
+  assert.equal(reloaded.run.tasks[0].status, 'done');
+
+  snapshot = await second.service.resume(snapshot.run.id);
+  assert.equal(snapshot.run.resumeMarkers.length, 1);
+  assert.deepEqual(
+    snapshot.run.resumeMarkers[0].completed.map((task) => task.id),
+    ['brief.validate']
+  );
+
+  snapshot = await second.service.tick(snapshot.run.id);
+  assert.equal(snapshot.action.adapter, 'weather');
+  snapshot = await observe(second.service, snapshot, snapshot.action, fakeWeatherPayload());
+  snapshot = await second.service.tick(snapshot.run.id);
+  assert.equal(snapshot.action.adapter, 'github');
+  snapshot = await observe(second.service, snapshot, snapshot.action, fakeGithubPayload());
+  snapshot = await second.service.tick(snapshot.run.id);
+  snapshot = await second.service.tick(snapshot.run.id);
+
+  assert.equal(snapshot.run.status, 'complete');
+  assert.equal(snapshot.run.ledger.weather, 1);
+  assert.equal(snapshot.run.ledger.github, 1);
+  const resumeCheck = snapshot.run.verification.checks.find((check) => check.id === 'resume');
+  assert.ok(resumeCheck);
+  assert.equal(resumeCheck.pass, true);
+  assert.match(exportMarkdown(snapshot.run), /Completed tasks survived every resume/);
+
+  const tampered = JSON.parse(JSON.stringify(snapshot.run));
+  tampered.tasks.find((task) => task.id === 'brief.validate').endedAt = '2030-01-01T00:00:00.000Z';
+  const result = verifyLivePlan(tampered, Date.parse('2026-12-14T06:40:00.000Z'));
+  assert.equal(result.passed, false);
+  assert.equal(tampered.verification.checks.find((check) => check.id === 'resume').pass, false);
 });

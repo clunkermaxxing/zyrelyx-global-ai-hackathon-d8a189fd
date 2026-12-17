@@ -155,6 +155,8 @@ test('static app is self-contained and has a strict CSP', async (t) => {
   assert.equal(config.json.credentialsRequired, false);
   assert.equal(config.json.replayBundled, false);
   assert.equal(config.json.quotaPerHour, 30);
+  assert.equal(config.json.budget.weather.limit, 30);
+  assert.equal(config.json.budget.github.usedLastHour, 0);
   assert.match(config.json.adapters.weather.path, /^\/__observer\/api\/weather\?/);
 });
 
@@ -241,4 +243,79 @@ test('two live runs remain isolated over HTTP', async (t) => {
   assert.equal(other.json.run.mode, 'drill');
   assert.equal(other.json.run.tasks[0].status, 'queued');
   assert.equal(other.json.run.evidence.weather, null);
+});
+
+test('pause, reload and resume over HTTP keep two calls and verify no repeated work', async (t) => {
+  const tree = makeTempTree();
+  const relay = createRelayServer({ dataDir: tree.dataDir, appRoot: tree.appRoot });
+  const server = fakeAdapterServer(relay);
+  const base = await listen(server);
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    cleanup(tree.root);
+  });
+
+  const created = await jsonFetch(base, '/api/runs', {
+    method: 'POST',
+    body: JSON.stringify({ mode: 'live' })
+  });
+  const id = created.json.run.id;
+
+  await jsonFetch(base, `/api/runs/${id}/tick`, { method: 'POST', body: '{}' });
+  const paused = await jsonFetch(base, `/api/runs/${id}/pause`, { method: 'POST', body: '{}' });
+  assert.equal(paused.json.run.status, 'paused');
+  assert.equal(paused.json.run.tasks[0].status, 'done');
+
+  const reloaded = await jsonFetch(base, `/api/runs/${id}`);
+  assert.equal(reloaded.json.run.status, 'paused');
+  assert.equal(reloaded.json.run.tasks[0].status, 'done');
+  assert.equal(reloaded.json.run.ledger.weather + reloaded.json.run.ledger.github, 0);
+
+  const resumed = await jsonFetch(base, `/api/runs/${id}/resume`, { method: 'POST', body: '{}' });
+  assert.equal(resumed.json.run.status, 'running');
+  assert.equal(resumed.json.run.resumeMarkers.length, 1);
+
+  let state = await jsonFetch(base, `/api/runs/${id}/tick`, { method: 'POST', body: '{}' });
+  assert.equal(state.json.action.adapter, 'weather');
+  const weather = await jsonFetch(base, state.json.action.url);
+  state = await jsonFetch(base, `/api/runs/${id}/observe`, {
+    method: 'POST',
+    body: JSON.stringify({
+      dispatchId: state.json.action.dispatchId,
+      httpStatus: weather.response.status,
+      body: weather.text,
+      contentType: weather.response.headers.get('content-type'),
+      latencyMs: 11
+    })
+  });
+
+  state = await jsonFetch(base, `/api/runs/${id}/tick`, { method: 'POST', body: '{}' });
+  assert.equal(state.json.action.adapter, 'github');
+  const github = await jsonFetch(base, state.json.action.url);
+  state = await jsonFetch(base, `/api/runs/${id}/observe`, {
+    method: 'POST',
+    body: JSON.stringify({
+      dispatchId: state.json.action.dispatchId,
+      httpStatus: github.response.status,
+      body: github.text,
+      contentType: github.response.headers.get('content-type'),
+      latencyMs: 8
+    })
+  });
+
+  state = await jsonFetch(base, `/api/runs/${id}/tick`, { method: 'POST', body: '{}' });
+  state = await jsonFetch(base, `/api/runs/${id}/tick`, { method: 'POST', body: '{}' });
+
+  assert.equal(state.json.run.status, 'complete');
+  assert.equal(state.json.run.artifactStatus, 'VERIFIED');
+  assert.equal(state.json.run.ledger.weather, 1);
+  assert.equal(state.json.run.ledger.github, 1);
+  assert.equal(state.json.run.resumeMarkers.length, 1);
+  const resumeCheck = state.json.run.verification.checks.find((check) => check.id === 'resume');
+  assert.ok(resumeCheck);
+  assert.equal(resumeCheck.pass, true);
+  assert.equal(state.json.run.tasks.find((task) => task.id === 'brief.validate').attempts, 1);
+
+  const markdown = await fetch(`${base}/api/runs/${id}/export.md`);
+  assert.match(await markdown.text(), /Completed tasks survived every resume/);
 });

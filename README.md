@@ -17,7 +17,7 @@ PORT=4173 DATA_DIR=/tmp/relay-state npm start
 # open http://localhost:4173
 ```
 
-`server.mjs` binds `0.0.0.0` and serves the dependency-free app from the project root. State is persisted as JSON under `DATA_DIR`; the default is a temporary directory. `DATA_DIR` inside the project tree is refused.
+`server.mjs` binds `0.0.0.0` and serves the dependency-free app from the project root. State is persisted as JSON under `DATA_DIR`; the default is a temporary directory. `DATA_DIR` inside the project tree is refused. Run exactly one server process per `DATA_DIR`; the JSON ledger and run locks are in-process. Set `DATA_DIR` explicitly on a host that must keep runs across replacement; a temporary fallback will not survive it.
 
 ```sh
 npm test        # node:test suites
@@ -28,8 +28,8 @@ npm run check   # syntax checks for server, app and library modules
 
 - **Server-persisted runs.** Runs, tasks, evidence, events and call counts are written atomically to `DATA_DIR/runs/*.json`; a reload or process restart reads them back.
 - **Pause at a boundary.** A running run pauses between tasks. If a request is in flight, pause is recorded and applied after the result is persisted.
-- **Resume skips completed work.** Completed tasks are not re-executed, and cached evidence does not spend a new adapter call.
-- **Honest call accounting.** A call is added to the per-run ledger and the shared rolling-hour ledger *before* dispatch. A failed or interrupted call stays counted.
+- **Resume skips completed work.** Completed tasks are not re-executed, and cached evidence does not spend a new adapter call. Each resume writes a checkpoint of completed task ids, end times and attempt counts; verification later compares live task state against those checkpoints and fails the artifact if a completed task was re-run.
+- **Honest call accounting.** A call is added to the per-run ledger and the shared rolling-hour ledger *before* dispatch. A failed or interrupted call stays counted. The home view reads local rolling-hour usage from `/api/config`, so it shows the stored count rather than a hardcoded zero; it still does not probe an adapter.
 - **Unknown-outcome handling.** If the process restarts (or the page detaches) while a dispatch is pending, the run enters `reconcile`. Relay never auto-retries. The judge must choose retry (new call), skip the source (artifact becomes INCOMPLETE), or abandon.
 - **Bounded adapters.** Fixed same-origin paths, one weather and one GitHub call per live run, a 10-minute cache, a 3-attempt per-adapter cap, and a 30-calls-per-adapter-per-hour shared ledger.
 - **Deterministic planning.** The venue rule, 120-minute schedule and verification are local code. No model runs at runtime.
@@ -42,8 +42,28 @@ npm run check   # syntax checks for server, app and library modules
 2. **Response nesting.** The brief guarantees current `temperature_2m` and `precipitation` and repository `name`, `description`, `stars`, `language`, `issues`, but not nesting. Relay accepts Open-Meteo's documented `current`/`current_units` shape plus flat aliases, and GitHub's documented repository object. Unknown shapes fail visibly; they are not guessed. A live probe must confirm the platform's exact payload.
 3. **Shared quota semantics.** Whether the 30-call-per-adapter-hour budget is per event or per app instance is not confirmed. Relay enforces a local rolling-hour ledger and displays it.
 4. **Persistence across a real host restart.** Tests simulate restart by constructing a new store/service over the same `DATA_DIR`. The deployment must verify the volume survives replacement and that `DATA_DIR` is preserved.
-5. **Browser matrix.** The app is designed for Chromium desktop and 360 px mobile, keyboard focus, reduced motion and 200% zoom. The offline harness exercises Chromium at desktop and 390 px. A reported 390 px horizontal overflow was repaired by letting panel heads wrap and allowing long adapter paths, route text and event text to break; re-run the harness before filing. A manual keyboard, 200% zoom and reduced-motion pass is still required.
+5. **Browser matrix.** The app is designed for Chromium desktop and 360 px mobile, keyboard focus, reduced motion and 200% zoom. The offline harness exercises Chromium at desktop and 390 px. A reported 390 px horizontal overflow was repaired by letting panel heads wrap and allowing long adapter paths, route text and event text to break; the build pass could not run Chromium, so re-run the harness before filing. This pass also fixed three state-display gaps: the paused notice is now shown, a blocked run keeps the drill button available, and a config fetch failure renders an explicit unavailable state instead of leaving "checking config…". A manual keyboard, 200% zoom and reduced-motion pass is still required.
 6. **Live capture for replay.** No sanitized real capture exists. Replay is intentionally empty. If one is added later, it must carry capture date, parameters and provenance and remain labelled REPLAY in UI and exports.
+
+## Build pass (2026-12-17)
+
+This pass closed the end-to-end gaps left by the prototype:
+
+- **No-repeat evidence is now verified, not just displayed.** `POST /api/runs/:id/resume` writes a checkpoint of every completed task (`id`, `endedAt`, `attempts`). Both live verification and drill verification compare current state to those checkpoints and add a `resume` check; if a completed task's end time or attempts changed, the run fails verification. A run that never paused does not get a false green check.
+- **Home quota honesty.** `/api/config` now returns the local rolling-hour adapter usage, and the home ledger uses it instead of a hardcoded `0 / 30`. This still costs no adapter call; it only reads `DATA_DIR/event-ledger.json`. The static HTML falls back to `loading…` until config resolves.
+- **Adapter contract corrected.** The GitHub normalizer now accepts the documented top-level `stars` and `issues` fields in addition to GitHub REST's `stargazers_count` and `open_issues_count`. The earlier code would have treated a valid platform response as missing the issue count and marked the artifact INCOMPLETE; a regression test covers the exact documented shape.
+- **UI state gaps fixed.** The paused notice now appears; a blocked live run keeps the mechanism-drill button visible and usable; a failed `/api/config` fetch shows a config-unavailable message instead of staying on "checking config…"; and the artifact header labels evidence as LIVE, CACHED, MIXED or absent instead of a generic adapter badge. For narrow and zoomed layouts, the schedule time column is wide enough for its non-wrapping mono timestamp and chips/status labels wrap below 320 CSS px.
+- **Cross-run snapshot guard.** The browser now accepts a snapshot from a different run id even when its revision counter is lower, so starting a drill from a blocked run cannot silently keep the old snapshot.
+- **Regression tests added.** `test/engine.test.mjs` covers checkpoint pass/fail; `test/service.test.mjs` covers pause → process restart → resume → verified complete and proves tampering fails; `test/server.test.mjs` runs the full pause → reload → resume journey over HTTP and checks the two-call ledger and no-repeat check in the export.
+
+Reproduce:
+
+```sh
+npm run check
+npm test
+```
+
+Expected: both exit 0. This build role had no shell, so it could not execute them; the offline harness must run `npm run check` and `npm test`. The browser harness and live adapter probes are separate checks and are not claimed as run here.
 
 ## Official API documentation checked
 
@@ -74,7 +94,7 @@ Relay never fetches an arbitrary URL. The browser calls only the path returned b
 
 ## Data and state
 
-- `DATA_DIR/runs/run_<id>.json` — full run, tasks, evidence, events, plan, verification.
+- `DATA_DIR/runs/run_<id>.json` — full run, tasks, evidence, events, plan, verification and `resumeMarkers` (completed-task checkpoints written on each resume; an older run without the field is treated as having none).
 - `DATA_DIR/cache.json` — 10-minute normalized evidence cache keyed by fixed parameters.
 - `DATA_DIR/event-ledger.json` — rolling-hour call timestamps per adapter.
 - Writes use a temp file plus rename. Run mutations are serialized per run with an in-process lock.
@@ -109,7 +129,7 @@ With provisioned adapters:
 1. **Run live brief** → validate task completes locally; weather is fetched; a LIVE chip shows temperature, precipitation, time and Open-Meteo attribution.
 2. **Pause at boundary** while GitHub is queued.
 3. **Reload** → paused state, completed tasks and the two-call ledger restore.
-4. **Resume** → GitHub runs once; plan and verification finish. Ledger remains two calls.
+4. **Resume** → GitHub runs once; plan and verification finish. Ledger remains two calls. Verification includes a resume checkpoint showing the completed local task kept the same end time and attempt count.
 5. Open the artifact; export Markdown/JSON.
 
 Without adapters:
@@ -120,6 +140,8 @@ Without adapters:
 4. Resume → completed local tasks are skipped; ledger stays at zero.
 5. The artifact is explicitly a DRILL with hypothetical rule cases, not weather.
 
+If a live run blocks on a missing adapter, the offline home explains the setup and the **Run mechanism drill** button remains available so the judge can continue without leaving the page.
+
 The "break it" check: reload while paused, or reload immediately after a dispatch. The latter must show **Needs reconciliation**, never a silent retry.
 
 ## Tests
@@ -127,11 +149,14 @@ The "break it" check: reload while paused, or reload immediately after a dispatc
 `node --test` covers:
 
 - brief validation and tamper rejection; inclusive 0 mm / 35 °C boundaries; contiguous 120-minute schedule;
-- Open-Meteo/GitHub normalization, nullable fields, missing units, HTML/invalid/error bodies, fixed paths;
+- Open-Meteo/GitHub normalization, nullable fields, documented `stars`/`issues` aliases, missing units, HTML/invalid/error bodies, fixed paths;
 - verified plan vs INCOMPLETE plan with no invented values; export labels and forecast caveat;
-- cache TTL and pruning; `DATA_DIR` refusal; restart recovery;
-- full live flow, concurrent ticks, pause/restart/resume, cache reuse, quota block, 404 skip, attempt cap, drill;
-- HTTP integration with fake same-origin adapters, exports, CSP, invalid input, path traversal, process-restart reconciliation, run isolation.
+- cache TTL and pruning; `DATA_DIR` refusal; restart recovery; home budget reads the persisted rolling ledger without dispatching an adapter;
+- resume checkpoints: completed task ids, end times and attempts are recorded on resume; live and drill verification pass when unchanged and fail when a completed task is re-executed;
+- full live flow, concurrent ticks, pause/restart/resume, cache reuse, quota block, 404 skip, attempt cap, drill, drill pause/resume;
+- HTTP pause → reload → resume, with the ledger staying at two calls and the no-repeat check present in the export;
+- HTTP integration with fake same-origin adapters, exports, CSP, invalid input, path traversal, process-restart reconciliation, run isolation;
+- static client guard: no upstream API calls, no browser storage, no external scripts/styles, and an offline setup path naming both adapter routes and `npm test`.
 
 The offline harness runs `node --test` and the Chromium desktop/mobile check. Run `npm test`, `npm run check`, and the browser pass before submission; the live adapter probe is a separate manual step and is never part of CI.
 
